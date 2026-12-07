@@ -120,3 +120,124 @@ package "src/model" {
    - `test/io.test.ts`：验证外部 `other.svg` 缺 `id` 自动补全与警告输出、XML 特殊字符转义与序列化/解析 round-trip；
    - `test/commands.test.ts`：完整回放规范第 6 节典型会话、第 6.1 节两节点流程图构建会话，以及 `ungroup`、`addto`、`front`/`back`、`scale` 的正常路径、错误分支与 `undo`/`redo` 状态恢复。
 2. **CLI REPL 端到端冒烟验证**：通过管道向 `npm run cli` 输入命令序列，验证了提示符 `svg> `、注释忽略、树形输出及正常退出行为。
+
+---
+
+# Phase 2：插件实践与插件式重构
+
+## 5. 第一部分：VSCode 扩展实践（`vscode-svg-extension/`）
+
+### 5.1 安装、启动与验证步骤
+
+1. 在 VSCode 中打开 `vscode-svg-extension/` 目录，运行 `npm install` 安装类型依赖（`@types/vscode`、`typescript`）并执行 `npm run compile` 编译至 `out/`。
+2. 按 `F5` 启动 **Extension Development Host**，在新窗口中打开包含 [example.svg](vscode-svg-extension/examples/example.svg) 的工作区：
+   - **文件标记**：Explorer 中 `example.svg` 右侧显示 `[]` 标记，普通文本文件和目录无标记，且文件名与文件内容保持不变。
+   - **大纲视图与源码定位**：打开 `example.svg` 后，原生 Outline 视图展示 `svg -> g#flow -> rect#start / line#edge / rect#end / text` 层级；点击 `rect#start` 光标跳转至对应源码行；编辑 XML 时大纲实时更新；输入不完整 XML 时大纲暂时清空，扩展不崩溃。
+3. 运行 `npm test`（`vscode-svg-extension/test/outlineParser.test.ts`）可离线验证嵌套分组、无 `id` 元素、编辑更新及不完整 XML 容错。
+
+### 5.2 VSCode 与插件职责及注册调用流程
+
+- **插件职责**：在 `activate(context)` 中实例化 `SvgFileDecorationProvider` 与 `SvgDocumentSymbolProvider`，通过 `vscode.window.registerFileDecorationProvider` 与 `vscode.languages.registerDocumentSymbolProvider` 向宿主注册能力，并将 Disposable 放入 `context.subscriptions`。
+- **VSCode 职责**：负责工作区文件系统监听、Explorer 树渲染时机调度、编辑器文本缓冲区管理与 Outline 视图渲染，按需回调 `provideFileDecoration(uri, token)` 与 `provideDocumentSymbols(document, token)`。
+
+### 5.3 设计模式分析（Decorator vs Adapter）
+
+- **与经典 Decorator 模式的对比**：经典 Decorator 通过“包装目标对象并实现同一接口”在运行时增强对象行为；而 `SvgFileDecorationProvider` **并不包装** VSCode 的文件节点对象，而是作为独立策略/数据提供者返回只读元数据 `FileDecoration('[]')`，由 VSCode Explorer 组合渲染。这是一种**非侵入式、声明式的元数据装饰**，避免了修改底层文件模型。
+- **与 Adapter 模式的对应关系**：`SvgDocumentSymbolProvider` 扮演了 **Adapter** 角色——将内部纯文本解析器 `SvgOutlineParser` 产出的偏移量树（`SvgOutlineNode`）适配为 VSCode 要求的 `vscode.DocumentSymbol[]` 接口（通过 `document.positionAt` 将字符偏移映射为行列 `Range`）。
+
+### 5.4 Phase 1 代码复用评估
+
+- **可复用思路**：Phase 1 `SvgParser` 的标签状态机、引号跳过与属性正则匹配逻辑可直接借鉴。
+- **不可直接复用原因**：Phase 1 `SvgParser` 面向完整 DOM 构树，遇到非法标签即抛异常且不记录源码字符偏移量；而 VSCode Outline 要求**每个节点携带精确的源码 `Range` 与 `selectionRange`**，且在用户键入过程中的**不完整 XML** 状态下必须安全返回空列表而非抛出未捕获异常。因此实现了专用的轻量级 `SvgOutlineParser`（无 `vscode` 运行时依赖，可独立单测）。
+
+---
+
+## 6. 第二部分：CLI 插件式重构
+
+### 6.1 扩展点清单
+
+| 扩展点接口 | 职责 | 内核调用位置（文件名与函数名） | 已有实现 | 禁用可选扩展时的缺省行为 | 违反契约时的报错 |
+|---|---|---|---|---|---|
+| `ShapeProvider` (`src/plugin/ShapeProvider.ts`) | 定义图形类型的 CLI 创建与 XML 读回 | `ShapeRegistry.createFromCli` / `createFromXml` (`src/plugin/ShapeRegistry.ts`)、`CreateCommand.execute` (`src/command/CreateCommand.ts`)、`SvgParser.parse` (`src/io/SvgParser.ts`) | 内置 `rect`/`circle`/`ellipse`/`line`/`text`/`g`；可选插件 `box` | 禁用 `box` 后 `create box` 报未知类型；读入 `data-kind="box"` 降级为普通 `g` | 缺 `type` 报 `invalid ShapeProvider: missing type`；重复报 `duplicate registration: shapes/<type>`；未注册报 `unknown shape type: <type> (is the plugin loaded?)` |
+| `Command` & `CommandDefinition` (`src/command/Command.ts`, `src/plugin/CommandDefinition.ts`) | 注册可执行命令及其 `help` 元数据 | `CommandDispatcher.executeLine` (`src/command/CommandDispatcher.ts`)、`HelpCommand.execute` (`src/command/HelpCommand.ts`) | 内置 19 条 Phase 1 命令；可选插件 `stats`、`dir` | 禁用 `stats`/`dir` 后 `help` 不再列出它们，执行报 `error: unknown command: <name>` | 缺 `name` 报 `invalid CommandDefinition: missing name`；重复报 `duplicate registration: commands/<name>` |
+| `TreeDecorator` (`src/plugin/TreeDecorator.ts`) | 在 `tree` 输出每行行尾追加标签 | `SvgDocument.appendDecorators` (`src/model/SvgDocument.ts`)、`TreeCommand.execute` (`src/command/TreeCommand.ts`) | `BoxTypeDecorator` (`(box)`)、`ModifiedStarDecorator` (`*`) | 无标签插件时 `tree` 输出与 Phase 1 逐字节一致 | 缺 `name` 报 `invalid TreeDecorator: missing name`；重复报 `duplicate registration: decorators/<name>` |
+| `AttributeHandler` (`src/plugin/AttributeHandler.ts`) | 为特定图形的属性提供领域语义与可撤销编辑 | `AttributeHandlerRegistry.resolve` (`src/plugin/AttributeHandlerRegistry.ts`)、`SetCommand.execute` (`src/command/SetCommand.ts`) | `BoxAttributeHandler` (`box` 的 `fill` 与 `label`) | 无处理器命中时回退到 Phase 1 原有属性白名单 | 缺 `name` 报 `invalid AttributeHandler: missing name`；同优先级冲突报 `conflicting attribute handlers...` |
+
+### 6.2 `dir` 命令与适配器模式
+
+- **Target（目标接口）**：`DirectoryReader`（`plugins/command-dir/DirectoryReader.ts`），定义 `getCurrentDirectory()` 与 `listEntries(dirPath)`。
+- **Adapter（适配器）**：`NodeDirectoryAdapter`（`plugins/command-dir/NodeDirectoryAdapter.ts`），封装 `node:fs` 的 `readdirSync` 与 `process.cwd()`，过滤 `.` 与 `..`，保留隐藏文件（`.` 开头），将符号链接等特殊项安全显示为 `[FILE]`（不遍历目标），并将底层异常统一转换为 `cannot read directory: <path>`。
+- **Client（调用方）**：`DirCommand`（`plugins/command-dir/DirCommand.ts`），仅依赖 `DirectoryReader` 接口，测试时可无缝替换为内存替身 `MockDirectoryReader`。
+
+### 6.3 两种装配方式与配置文件格式
+
+- **方式 A（代码装配）**：在 [src/cli/assembled.ts](src/cli/assembled.ts) 中直接实例化 `PluginHost` 并调用 `host.activatePlugin(plugin)` 激活内置与可选插件。
+- **方式 B（配置装配）**：通过 `node --experimental-strip-types src/cli/index.ts --config plugins.config.json` 启动，由 [PluginLoader](src/loader/PluginLoader.ts) 读取根路径的 `plugins.config.json`：
+  ```json
+  {
+    "plugins": [
+      { "module": "./plugins/command-stats/index.ts" },
+      { "module": "./plugins/command-dir/index.ts" },
+      { "module": "./plugins/shape-box/index.ts", "options": { "fill": "#4a90d9" } },
+      { "module": "./plugins/tree-star/index.ts" }
+    ]
+  }
+  ```
+- **统一注册与回滚路径**：方式 A 与方式 B 均通过 `PluginHost.activatePlugin()` 的 `StagedPluginContext` 暂存注册；若 `activate` 抛错、`contributes` 清单不匹配或发生重复注册，立即回滚该插件的全部暂存项并输出 `error: ...`，主程序继续启动。
+
+### 6.4 重构前后架构对比（PlantUML）
+
+```plantuml
+@startuml
+title Phase 1 (Before) vs Phase 2 (After)
+
+package "Phase 1" {
+  [CommandDispatcher (switch)] --> [ShapeFactory (switch)]
+}
+
+package "Phase 2 Kernel" {
+  [CommandDispatcher] --> [CommandRegistry]
+  [CreateCommand] --> [ShapeRegistry]
+  [SetCommand] --> [AttributeHandlerRegistry]
+  [SvgDocument] --> [TreeDecoratorRegistry]
+}
+
+package "Host & Loader" {
+  [PluginHost] --> [CommandRegistry]
+  [PluginHost] --> [ShapeRegistry]
+  [PluginHost] --> [AttributeHandlerRegistry]
+  [PluginHost] --> [TreeDecoratorRegistry]
+  [PluginLoader] --> [PluginHost]
+}
+
+package "Plugins" {
+  [command-stats] ..|> [CommandDefinition]
+  [command-dir] ..|> [CommandDefinition]
+  [shape-box] ..|> [ShapeProvider]
+  [shape-box] ..|> [AttributeHandler]
+  [shape-box] ..|> [TreeDecorator]
+  [tree-star] ..|> [TreeDecorator]
+}
+@enduml
+```
+
+### 6.5 架构决策记录（ADR）
+
+#### ADR-001：属性扩展点契约、冲突裁决与事务回滚
+- **决策**：`AttributeHandler.apply(shape, attr, value, ctx)` 返回 `AttributeUndoableEdit`（包含 `undo()`、`redo()` 与可选回显文案）；`AttributeHandlerRegistry.resolve` 按 `priority` 降序选择处理器，若最高优先级存在多个同优先级处理器则直接抛出 `conflicting attribute handlers` 错误，禁止静默覆盖。
+- **事务保证**：`SetCommand` 在 `apply` 抛错时不入 `CommandHistory` 栈且不回退到默认白名单，保证失败命令原子性；一次 `set` 对应一个 `UndoableCommand` 单元，实现整体撤销与重做。
+
+#### ADR-002：`box` 复合图形子部件派生、不变量保护与读回降级
+- **决策**：`BoxShape` 继承 `GroupShape` 并覆写 `isComposite() => true` 与 `assertChildRemovable()`，拒绝 `ungroup` 及直接 `delete`/`addto` 移走 `<id>-rect` 或 `<id>-label`。创建前由 `SvgDocument.addShape` 统一检查整棵子树 `id` 唯一性，冲突则整条命令失败。
+- **读回策略**：序列化输出 `<g id="..." data-kind="box">`。未安装 `box` 插件时，`ShapeRegistry` 自动回退到 `g` 提供者降级为普通容器；已安装 `box` 插件但读入缺少必要子部件或类型错误的 `<g data-kind="box">` 时，直接拒绝本次 `read` 并保留原文档，避免构造残缺对象。
+
+#### ADR-003：`modified-star` 的 Dirty 语义与多标签拼接顺序
+- **决策**：采用“**内容与上次保存点不一致**”语义。`ModifiedStarDecorator` 在实例字段中保存 `savedDocumentXml` 与 `savedShapeXmlMap`（不使用模块级变量），监听 `document-init` / `document-read` / `document-saved` 事件更新基线。若执行 `undo` 回到保存点状态，`*` 自动消失；祖先容器在子孙修改时因自身序列化 XML 变化亦同步标 `*`。多个 `TreeDecorator` 按插件注册顺序以单个空格拼接于行尾（例如 `g#n1 (box) *`）。
+
+#### ADR-004：`contributes` 清单校验时机与失败回滚
+- **决策**：`PluginLoader` 在读取目标模块相邻 `package.json` 的 `contributes` 后，先在 `StagedPluginContext` 中执行 `plugin.activate(staged)` 收集所有待注册项，再比对声明类别与实际注册集合；若不一致、激活抛错或与已注册项重名，立即撤销该插件全部暂存注册并输出约定 `error:` 信息，保留已成功加载的插件继续启动。
+
+### 6.6 代码度量与验证
+
+- 代码行数、文件拆分与圈复杂度对比报告由 [scripts/metrics.ts](scripts/metrics.ts) 自动生成，详见 [docs/metrics/report.md](docs/metrics/report.md)。
+- 全部 17 个 CLI 测试用例（[test/model.test.ts](test/model.test.ts)、[test/io.test.ts](test/io.test.ts)、[test/commands.test.ts](test/commands.test.ts)、[test/plugins.test.ts](test/plugins.test.ts)、[test/loader.test.ts](test/loader.test.ts)）与 3 个 VSCode 解析器测试用例均通过，且方式 A 与方式 B 双装配输出已验证逐字节一致。

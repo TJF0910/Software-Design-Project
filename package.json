@@ -6,7 +6,9 @@
   "scripts": {
     "build": "tsc",
     "cli": "node --experimental-strip-types src/cli/index.ts",
-    "test": "node --experimental-strip-types --test test/**/*.test.ts"
+    "cli:assembled": "node --experimental-strip-types src/cli/assembled.ts",
+    "test": "node --experimental-strip-types --test test/**/*.test.ts",
+    "metrics": "node --experimental-strip-types scripts/metrics.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -1,0 +1,8 @@
+{
+  "plugins": [
+    { "module": "./plugins/command-stats/index.ts" },
+    { "module": "./plugins/command-dir/index.ts" },
+    { "module": "./plugins/shape-box/index.ts" },
+    { "module": "./plugins/tree-star/index.ts" }
+  ]
+}

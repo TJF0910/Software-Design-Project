@@ -25,13 +25,20 @@ export class Repl {
       terminal: Boolean((this.input as NodeJS.ReadStream).isTTY),
     });
 
+    let closed = false;
+
     this.output.write("svg-editor 0.1 — type 'help' for commands\n");
     rl.setPrompt('svg> ');
     rl.prompt();
 
     rl.on('line', (line: string) => {
+      if (closed) {
+        return;
+      }
+
       const trimmed = line.trim();
       if (trimmed === 'exit' || trimmed === 'quit') {
+        closed = true;
         rl.close();
         return;
       }
@@ -46,10 +53,13 @@ export class Repl {
         this.output.write(`error: ${message}\n`);
       }
 
-      rl.prompt();
+      if (!closed) {
+        rl.prompt();
+      }
     });
 
     rl.on('close', () => {
+      closed = true;
       this.output.write('\n');
     });
   }
