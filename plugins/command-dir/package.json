@@ -1,0 +1,9 @@
+{
+  "name": "@svgframe/plugin-command-dir",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./index.ts",
+  "contributes": {
+    "commands": ["dir"]
+  }
+}
