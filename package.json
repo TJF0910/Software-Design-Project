@@ -1,0 +1,15 @@
+{
+  "name": "svg-editor",
+  "version": "0.1.0",
+  "description": "CLI SVG Editor with OOP, Composite, and Command patterns",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "cli": "node --experimental-strip-types src/cli/index.ts",
+    "test": "node --experimental-strip-types --test test/**/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

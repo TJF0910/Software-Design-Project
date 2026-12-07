@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.svg
+!examples/*.svg
+pj1-phase2/
