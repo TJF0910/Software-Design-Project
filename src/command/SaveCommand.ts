@@ -28,6 +28,7 @@ export class SaveCommand extends Command {
     const xml = this.context.getSerializer().serialize(doc);
     this.context.getStorage().writeText(targetPath, xml);
     doc.setFilePath(targetPath);
+    this.context.emitEvent({ type: 'document-saved', document: doc });
     return `saved to ${targetPath} (${doc.countElements()} elements)`;
   }
 }

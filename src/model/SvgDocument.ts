@@ -1,3 +1,4 @@
+import type { TreeDecorator } from '../plugin/TreeDecorator.ts';
 import { GroupShape } from './GroupShape.ts';
 import type { Shape } from './Shape.ts';
 
@@ -111,6 +112,9 @@ export class SvgDocument {
   public removeShape(id: string): RemovedShapeInfo {
     const shape = this.getShape(id);
     const parent = shape.getParent();
+    if (parent instanceof GroupShape) {
+      parent.assertChildRemovable(shape);
+    }
     let index: number;
     if (parent instanceof GroupShape) {
       index = parent.removeChild(shape);
@@ -179,41 +183,68 @@ export class SvgDocument {
     return total;
   }
 
-  public formatTree(rootId?: string): string {
+  public formatTree(rootId?: string, decorators: readonly TreeDecorator[] = []): string {
     if (rootId !== undefined) {
       const root = this.getShape(rootId);
-      const header = this.formatShapeTreeLine(root);
+      const header = this.formatShapeTreeLine(root, decorators);
       const lines = [header];
-      this.appendTreeChildren(root.getChildren(), '', lines);
+      this.appendTreeChildren(root.getChildren(), '', lines, decorators);
       return lines.join('\n');
     }
 
-    const lines = [`svg (${this.formatNum(this.width)}x${this.formatNum(this.height)})`];
-    this.appendTreeChildren(this.children, '', lines);
+    const rootBase = `svg (${this.formatNum(this.width)}x${this.formatNum(this.height)})`;
+    const rootHeader = this.appendDecorators(rootBase, true, null, decorators);
+    const lines = [rootHeader];
+    this.appendTreeChildren(this.children, '', lines, decorators);
     return lines.join('\n');
   }
 
-  private appendTreeChildren(children: readonly Shape[], prefix: string, lines: string[]): void {
+  private appendTreeChildren(
+    children: readonly Shape[],
+    prefix: string,
+    lines: string[],
+    decorators: readonly TreeDecorator[],
+  ): void {
     for (let i = 0; i < children.length; i += 1) {
       const child = children[i];
       const isLast = i === children.length - 1;
       const branch = isLast ? '└── ' : '├── ';
       const childPrefix = prefix + (isLast ? '    ' : '│   ');
-      lines.push(`${prefix}${branch}${this.formatShapeTreeLine(child)}`);
+      lines.push(`${prefix}${branch}${this.formatShapeTreeLine(child, decorators)}`);
       if (child.isContainer()) {
-        this.appendTreeChildren(child.getChildren(), childPrefix, lines);
+        this.appendTreeChildren(child.getChildren(), childPrefix, lines, decorators);
       }
     }
   }
 
-  private formatShapeTreeLine(shape: Shape): string {
+  private formatShapeTreeLine(shape: Shape, decorators: readonly TreeDecorator[]): string {
     const label = `${shape.getType()}#${shape.getId()}`;
     const summary = shape.formatTreeSummary();
-    if (!summary) {
-      return label;
+    let base = label;
+    if (summary) {
+      const padded = label.length < 15 ? label.padEnd(15) : `${label}  `;
+      base = `${padded}${summary}`;
     }
-    const padded = label.length < 15 ? label.padEnd(15) : `${label}  `;
-    return `${padded}${summary}`;
+    return this.appendDecorators(base, false, shape, decorators);
+  }
+
+  private appendDecorators(
+    base: string,
+    isRoot: boolean,
+    shape: Shape | null,
+    decorators: readonly TreeDecorator[],
+  ): string {
+    if (decorators.length === 0) {
+      return base;
+    }
+    const tags: string[] = [];
+    for (const decorator of decorators) {
+      const tag = decorator.decorate({ isRoot, shape, document: this });
+      if (tag && tag.trim() !== '') {
+        tags.push(tag.trim());
+      }
+    }
+    return tags.length > 0 ? `${base} ${tags.join(' ')}` : base;
   }
 
   private assertSubtreeIdsAvailable(shape: Shape): void {

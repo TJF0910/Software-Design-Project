@@ -11,6 +11,8 @@ export class UndoCommand extends Command {
 
   public execute(): string {
     this.context.requireDocument();
-    return this.context.getHistory().undo();
+    const out = this.context.getHistory().undo();
+    this.context.emitEvent({ type: 'command-undone', document: this.context.getDocument() });
+    return out;
   }
 }

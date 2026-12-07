@@ -29,6 +29,10 @@ export class UngroupCommand extends UndoableCommand {
       throw new Error(`not a container: ${gid}`);
     }
 
+    if (shape.isComposite()) {
+      throw new Error(`cannot ungroup composite shape: ${gid}`);
+    }
+
     const parent = shape.getParent();
     if (parent === null) {
       throw new Error(`cannot ungroup top-level container: ${gid}`);

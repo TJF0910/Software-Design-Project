@@ -31,6 +31,7 @@ export class InitCommand extends Command {
     }
     const doc = new SvgDocument(width, height);
     this.context.setDocument(doc);
+    this.context.emitEvent({ type: 'document-init', document: doc });
     return `canvas ${width}x${height} created`;
   }
 }

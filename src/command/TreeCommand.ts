@@ -16,6 +16,7 @@ export class TreeCommand extends Command {
       throw new Error('usage: tree [id]');
     }
     const doc = this.context.requireDocument();
-    return doc.formatTree(this.args[0]);
+    const decorators = this.context.getTreeDecoratorRegistry().list();
+    return doc.formatTree(this.args[0], decorators);
   }
 }

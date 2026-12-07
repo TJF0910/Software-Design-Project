@@ -3,8 +3,17 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
+import { BuiltinCommandsPlugin } from '../src/builtin/BuiltinCommandsPlugin.ts';
+import { BuiltinShapesPlugin } from '../src/builtin/BuiltinShapesPlugin.ts';
 import { CommandDispatcher } from '../src/command/CommandDispatcher.ts';
-import { EditorContext } from '../src/command/EditorContext.ts';
+import { PluginHost } from '../src/host/PluginHost.ts';
+
+function createDispatcher(): CommandDispatcher {
+  const host = new PluginHost();
+  host.activatePlugin(new BuiltinShapesPlugin());
+  host.activatePlugin(new BuiltinCommandsPlugin());
+  return new CommandDispatcher(host.getEditorContext());
+}
 
 describe('Commands, Undo/Redo & Transcripts', () => {
   it('executes Section 6 transcript and error cases', () => {
@@ -28,7 +37,7 @@ describe('Commands, Undo/Redo & Transcripts', () => {
       'utf-8',
     );
 
-    const dispatcher = new CommandDispatcher(new EditorContext());
+    const dispatcher = createDispatcher();
 
     assert.throws(() => dispatcher.executeLine('tree'), /no document\. use 'init' or 'read' first/);
 
@@ -71,7 +80,7 @@ describe('Commands, Undo/Redo & Transcripts', () => {
   });
 
   it('executes Section 6.1 two-node flowchart transcript', () => {
-    const dispatcher = new CommandDispatcher(new EditorContext());
+    const dispatcher = createDispatcher();
 
     dispatcher.executeLine('init 800 600');
     dispatcher.executeLine('# comment line should be ignored');
@@ -117,7 +126,7 @@ describe('Commands, Undo/Redo & Transcripts', () => {
   });
 
   it('handles ungroup, addto, front, back, and scale with undo/redo', () => {
-    const dispatcher = new CommandDispatcher(new EditorContext());
+    const dispatcher = createDispatcher();
     dispatcher.executeLine('init 400 400');
     dispatcher.executeLine('create g rootG');
     dispatcher.executeLine('create g subG in rootG');

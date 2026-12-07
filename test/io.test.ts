@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { BuiltinShapesPlugin } from '../src/builtin/BuiltinShapesPlugin.ts';
+import { PluginHost } from '../src/host/PluginHost.ts';
 import { SvgParser } from '../src/io/SvgParser.ts';
 import { SvgSerializer } from '../src/io/SvgSerializer.ts';
 import { GroupShape } from '../src/model/GroupShape.ts';
 import { RectShape } from '../src/model/RectShape.ts';
 import { SvgDocument } from '../src/model/SvgDocument.ts';
 import { TextShape } from '../src/model/TextShape.ts';
+
+function createParser(): SvgParser {
+  const host = new PluginHost();
+  host.activatePlugin(new BuiltinShapesPlugin());
+  return new SvgParser(host.getEditorContext().getShapeRegistry());
+}
 
 describe('SVG Parser & Serializer', () => {
   it('parses external SVG with missing id and emits warning', () => {
@@ -21,7 +29,7 @@ describe('SVG Parser & Serializer', () => {
   <ellipse id="e1" cx="1" cy="2" rx="3" ry="4"/>
 </svg>`;
 
-    const parser = new SvgParser();
+    const parser = createParser();
     const { document, warnings } = parser.parse(otherSvg);
 
     assert.deepEqual(warnings, ['warning: assigned id rect1 to unnamed <rect>']);
@@ -40,7 +48,7 @@ describe('SVG Parser & Serializer', () => {
     doc.addShape(new TextShape('label', 60, 105, 'A & B <1>'), 'flow');
 
     const xml = new SvgSerializer().serialize(doc);
-    const { document: parsed, warnings } = new SvgParser().parse(xml);
+    const { document: parsed, warnings } = createParser().parse(xml);
 
     assert.deepEqual(warnings, []);
     assert.equal(parsed.countElements(), 3);

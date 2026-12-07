@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { BuiltinShapesPlugin } from '../src/builtin/BuiltinShapesPlugin.ts';
+import { PluginHost } from '../src/host/PluginHost.ts';
 import { CircleShape } from '../src/model/CircleShape.ts';
 import { GroupShape } from '../src/model/GroupShape.ts';
 import { RectShape } from '../src/model/RectShape.ts';
-import { ShapeFactory } from '../src/model/ShapeFactory.ts';
 import { SvgDocument } from '../src/model/SvgDocument.ts';
 
 describe('Domain Model & Composite', () => {
@@ -32,18 +33,21 @@ describe('Domain Model & Composite', () => {
   });
 
   it('rejects duplicate ids and unknown shape types', () => {
+    const host = new PluginHost();
+    host.activatePlugin(new BuiltinShapesPlugin());
+    const registry = host.getEditorContext().getShapeRegistry();
+
     const doc = new SvgDocument();
-    const factory = new ShapeFactory();
-    const r1 = factory.createFromCli('rect', 'r1', ['0', '0', '10', '10']);
+    const r1 = registry.createFromCli('rect', 'r1', ['0', '0', '10', '10']);
     doc.addShape(r1);
 
     assert.throws(
-      () => doc.addShape(factory.createFromCli('circle', 'r1', ['0', '0', '5'])),
+      () => doc.addShape(registry.createFromCli('circle', 'r1', ['0', '0', '5'])),
       /id already exists: r1/,
     );
 
     assert.throws(
-      () => factory.createFromCli('box', 'b1', ['0', '0', '10', '10', 'hi']),
+      () => registry.createFromCli('box', 'b1', ['0', '0', '10', '10', 'hi']),
       /unknown shape type: box \(is the plugin loaded\?\)/,
     );
   });

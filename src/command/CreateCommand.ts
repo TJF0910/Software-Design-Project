@@ -39,7 +39,7 @@ export class CreateCommand extends UndoableCommand {
     }
 
     const shape =
-      this.createdShape ?? this.context.getShapeFactory().createFromCli(type, id, rest);
+      this.createdShape ?? this.context.getShapeRegistry().createFromCli(type, id, rest);
     doc.addShape(shape, containerId);
     this.createdShape = shape;
     this.containerId = containerId;

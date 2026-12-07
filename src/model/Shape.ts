@@ -32,6 +32,14 @@ export abstract class Shape {
     return false;
   }
 
+  public isComposite(): boolean {
+    return false;
+  }
+
+  public assertChildRemovable(_child: Shape): void {
+    // Default containers allow removing any child.
+  }
+
   public getChildren(): readonly Shape[] {
     return [];
   }

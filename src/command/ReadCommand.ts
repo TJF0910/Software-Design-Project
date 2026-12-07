@@ -24,6 +24,7 @@ export class ReadCommand extends Command {
     const { document, warnings } = this.context.getParser().parse(xml);
     document.setFilePath(filePath);
     this.context.setDocument(document);
+    this.context.emitEvent({ type: 'document-read', document });
 
     const lines = [...warnings, `read ${filePath} (${document.countElements()} elements)`];
     return lines.join('\n');

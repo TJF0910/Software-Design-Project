@@ -11,6 +11,8 @@ export class RedoCommand extends Command {
 
   public execute(): string {
     this.context.requireDocument();
-    return this.context.getHistory().redo();
+    const out = this.context.getHistory().redo();
+    this.context.emitEvent({ type: 'command-redone', document: this.context.getDocument() });
+    return out;
   }
 }

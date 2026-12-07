@@ -1,7 +1,6 @@
-import { GroupShape } from '../model/GroupShape.ts';
 import type { Shape } from '../model/Shape.ts';
-import { ShapeFactory } from '../model/ShapeFactory.ts';
 import { SvgDocument } from '../model/SvgDocument.ts';
+import type { ShapeRegistry } from '../plugin/ShapeRegistry.ts';
 
 export interface SvgParseResult {
   document: SvgDocument;
@@ -15,11 +14,18 @@ interface ParsedTag {
   isClosing: boolean;
 }
 
-export class SvgParser {
-  private readonly shapeFactory: ShapeFactory;
+interface PendingContainer {
+  tagName: string;
+  id: string;
+  attrs: Record<string, string>;
+  children: Shape[];
+}
 
-  public constructor(shapeFactory: ShapeFactory = new ShapeFactory()) {
-    this.shapeFactory = shapeFactory;
+export class SvgParser {
+  private readonly shapeRegistry: ShapeRegistry;
+
+  public constructor(shapeRegistry: ShapeRegistry) {
+    this.shapeRegistry = shapeRegistry;
   }
 
   public parse(xml: string): SvgParseResult {
@@ -31,7 +37,7 @@ export class SvgParser {
     const warnings: string[] = [];
     let pos = 0;
     let doc: SvgDocument | null = null;
-    const containerStack: GroupShape[] = [];
+    const containerStack: PendingContainer[] = [];
 
     while (pos < cleaned.length) {
       const lt = cleaned.indexOf('<', pos);
@@ -57,10 +63,22 @@ export class SvgParser {
           break;
         }
         if (tag.name === 'g') {
-          if (containerStack.length === 0) {
+          const completed = containerStack.pop();
+          if (!completed || !doc) {
             throw new Error('malformed XML: unexpected </g>');
           }
-          containerStack.pop();
+          const groupShape = this.shapeRegistry.createFromXml(
+            completed.tagName,
+            completed.id,
+            completed.attrs,
+            '',
+            completed.children,
+          );
+          if (containerStack.length > 0) {
+            containerStack[containerStack.length - 1].children.push(groupShape);
+          } else {
+            doc.addShape(groupShape);
+          }
         }
         continue;
       }
@@ -84,6 +102,25 @@ export class SvgParser {
         warnings.push(`warning: assigned id ${id} to unnamed <${tag.name}>`);
       }
 
+      if (tag.name === 'g') {
+        if (tag.selfClosing) {
+          const emptyGroup = this.shapeRegistry.createFromXml('g', id, tag.attrs, '', []);
+          if (containerStack.length > 0) {
+            containerStack[containerStack.length - 1].children.push(emptyGroup);
+          } else {
+            doc.addShape(emptyGroup);
+          }
+        } else {
+          containerStack.push({
+            tagName: tag.name,
+            id,
+            attrs: tag.attrs,
+            children: [],
+          });
+        }
+        continue;
+      }
+
       let textContent = '';
       if (tag.name === 'text' && !tag.selfClosing) {
         const closeIdx = cleaned.indexOf('</text>', pos);
@@ -94,18 +131,20 @@ export class SvgParser {
         pos = closeIdx + '</text>'.length;
       }
 
-      const shape: Shape = this.shapeFactory.createFromXml(tag.name, id, tag.attrs, textContent);
-      const currentParent =
-        containerStack.length > 0 ? containerStack[containerStack.length - 1] : undefined;
-      doc.addShape(shape, currentParent?.getId());
-
-      if (shape instanceof GroupShape && !tag.selfClosing) {
-        containerStack.push(shape);
+      const shape = this.shapeRegistry.createFromXml(tag.name, id, tag.attrs, textContent);
+      if (containerStack.length > 0) {
+        containerStack[containerStack.length - 1].children.push(shape);
+      } else {
+        doc.addShape(shape);
       }
     }
 
     if (!doc) {
       throw new Error('malformed SVG: missing <svg> root element');
+    }
+
+    if (containerStack.length > 0) {
+      throw new Error('malformed XML: unclosed <g> element');
     }
 
     return { document: doc, warnings };
