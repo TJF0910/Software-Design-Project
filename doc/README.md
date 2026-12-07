@@ -98,6 +98,10 @@ package "src/model" {
 1. **命令失败原子性与状态一致性**：在设计 `GroupCommand` 与 `CreateCommand` 时，若先修改文档再校验后续参数（如容器是否存在、是否把容器编入自身后代），会导致失败命令污染文档状态。因此规定所有校验（`id` 冲突、目标存在性、后代环检测）必须在修改 `SvgDocument` 之前完成，保证“命令失败不改变任何状态”。
 2. **IO 命令后禁止 undo 的精细区分**：规范要求 `init` / `read` / `save` / `canvas w h` 后禁止 `undo`/`redo`，直到下一次编辑命令重新解禁。讨论后区分了两种语义：`init` 与 `read` 会替换当前文档，因此调用 `resetsHistory()` 清空栈并置位禁止标志；而 `save` 与 `canvas w h` 仅调用 `blocksUndo()` 置位禁止标志，保留栈内容以便后续新编辑后仍可按正常顺序撤销后续操作。
 3. **外部 SVG 缺 `id` 的确定性补全**：`SvgParser` 解析外部文件时，遇到无 `id` 元素调用 `SvgDocument.generateUniqueId(tagName)`，按 `标签名+递增序号` 跳过已有 `id` 生成唯一标识，并将 `warning: assigned id <id> to unnamed <<tag>>` 收集后随命令结果一并输出，确保与典型会话完全一致。
+4. **AI 协作迭代流程记录（使用 Gemini 3.8 Flash）**：
+   - **提出需求 → AI 给出方案并实现**：向 Gemini 3.8 Flash 提出核心需求（例如基于 Composite + Command 模式的架构设计、Phase 2 四大扩展点与插件加载器隔离等），AI 给出模块划分建议并完成初步代码编写。
+   - **人工审查与方案调整**：审查生成的代码与设计后，针对不满意的实现细节提出改进要求——例如：初期讨论扩展点时，要求将 `ShapeFactory` 和 `CommandDispatcher` 中的硬编码分派彻底剥离出内核，并由插件注册表统一接管；针对 `AttributeHandler` 冲突处理，否决了静默覆盖方案，要求改为显式优先级裁决并在同优先级冲突时抛出明确错误。
+   - **重新实现 → 运行验证 → 定位并修正错误**：AI 按新方案重构后，通过本地运行 CLI 与自动化测试进行端到端验证。例如在管道输入验证双装配一致性时，运行暴露出 `Repl` 在收到 `exit` 关闭流后仍继续调用 `rl.prompt()` 导致 `ERR_USE_AFTER_CLOSE` 的异常；将报错反馈给 AI 后，由 AI 定位到 `readline` 事件异步触发与 `closed` 状态未同步的根因，在 `Repl.ts` 中补充 `closed` 守卫完成修正，最终通过全部测试。
 
 ---
 
@@ -241,3 +245,12 @@ package "Plugins" {
 
 - 代码行数、文件拆分与圈复杂度对比报告由 [scripts/metrics.ts](scripts/metrics.ts) 自动生成，详见 [docs/metrics/report.md](docs/metrics/report.md)。
 - 全部 17 个 CLI 测试用例（[test/model.test.ts](test/model.test.ts)、[test/io.test.ts](test/io.test.ts)、[test/commands.test.ts](test/commands.test.ts)、[test/plugins.test.ts](test/plugins.test.ts)、[test/loader.test.ts](test/loader.test.ts)）与 3 个 VSCode 解析器测试用例均通过，且方式 A 与方式 B 双装配输出已验证逐字节一致。
+
+### 6.7 与 AI 协作时的检查与修正
+
+在 Phase 2 重构与插件开发过程中，针对 AI 生成方案进行了以下关键检查与修正：
+
+1. **隔离 `PluginLoader` 与统一回滚路径**：检查早期加载器设计时发现，若直接在 `plugin.activate(context)` 中写入全局注册表，一旦 `contributes` 清单校验失败或中途发生重名注册，会留下部分已注册项。因此修正为在 `PluginHost.activatePlugin` 中引入 `StagedPluginContext` 暂存注册，校验通过后再原子提交，失败则全量回滚；同时在 `PluginLoader` 中区分“模块路径解析失败（`plugin not found`）”与“模块存在但求值抛错（`plugin failed to activate`）”，避免错误归类。
+2. **修正 `box` 不变量保护与 `AttributeHandler` 失败行为**：最初 `BoxShape` 仅通过 `ungroup` 拒绝拆组，但普通 `delete` 或 `addto` 仍可能移走内部 `<id>-rect` 或 `<id>-label`。检查后在 `Shape` 基类补充 `isComposite()` 与 `assertChildRemovable()` 契约，由 `BoxShape` 覆写拦截；同时确保 `SetCommand` 在处理器抛错时直接中止并保持 `CommandHistory` 不变，不回退到默认属性白名单。
+3. **检查 `modified-star` 状态封装**：确认 `ModifiedStarDecorator` 将 `savedDocumentXml` 与 `savedShapeXmlMap` 严格封装在实例字段而非模块级变量中，保证多实例与独立测试互不干扰，且 `undo` 回到保存点时 `*` 自动消失。
+4. **评估并修正 VSCode 大纲解析方案**：最初考虑直接复用 Phase 1 的 `SvgParser`，但检查发现其遇到未闭合标签会抛异常且不记录源码字符偏移，无法满足编辑器实时输入容错与源码定位需求；最终改写为无状态偏移扫描器 `SvgOutlineParser`，在不完整 XML 时安全返回空数组。
